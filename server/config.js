@@ -17,6 +17,12 @@ const config = {
   port: number(process.env.PORT, 3000),
   openaiApiKey: process.env.OPENAI_API_KEY,
   anthropicApiKey: process.env.ANTHROPIC_API_KEY,
+  timeouts: {
+    transcriptionMs: secondsToMs(process.env.TRANSCRIPTION_TIMEOUT_SECONDS, 45),
+    claudeMs: secondsToMs(process.env.CLAUDE_TIMEOUT_SECONDS, 45),
+    guestMs: secondsToMs(process.env.GUEST_TIMEOUT_SECONDS, 45),
+    ttsMs: secondsToMs(process.env.TTS_TIMEOUT_SECONDS, 45),
+  },
   models: {
     transcription: process.env.TRANSCRIBE_MODEL || 'whisper-1',
     claude: process.env.CLAUDE_MODEL || 'claude-3-5-sonnet-20241022',
