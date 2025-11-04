@@ -6,10 +6,19 @@ const HttpError = require('./utils/httpError');
 const sessionStore = require('./utils/sessionStore');
 const runClaudeTurn = require('./pipelines/claudeTurn');
 const runGuestTurn = require('./pipelines/guestTurn');
-const { openai, anthropic } = require('./clients');
 const rateLimit = require('./middleware/rateLimit');
 const securityHeaders = require('./middleware/security');
 const requestLogger = require('./middleware/requestLogger');
+const validateConfig = require('./startup/validateConfig');
+
+try {
+  validateConfig();
+} catch (startupError) {
+  console.error('[StartupError]', startupError.message);
+  process.exit(1);
+}
+
+const { openai, anthropic } = require('./clients');
 
 const app = express();
 const upload = multer({ 
@@ -29,6 +38,24 @@ const AUDIO_MIME_WHITELIST = new Set([
   'audio/ogg',
   'audio/x-m4a',
 ]);
+
+function buildHealthSnapshot() {
+  const openaiReady = Boolean(openai);
+  const anthropicReady = Boolean(anthropic);
+
+  const toStatus = (available, vendor, reason) => ({
+    available,
+    vendor,
+    ...(available ? {} : { reason }),
+  });
+
+  return {
+    transcription: toStatus(openaiReady, 'openai', openaiReady ? undefined : 'OpenAI client unavailable'),
+    guest: toStatus(openaiReady, 'openai', openaiReady ? undefined : 'OpenAI client unavailable'),
+    tts: toStatus(openaiReady, 'openai', openaiReady ? undefined : 'OpenAI client unavailable'),
+    claude: toStatus(anthropicReady, 'anthropic', anthropicReady ? undefined : 'Anthropic client unavailable'),
+  };
+}
 
 app.disable('x-powered-by');
 app.use(securityHeaders);
@@ -128,10 +155,13 @@ app.post('/api/guest', upload.single('audio'), async (req, res, next) => {
 });
 
 app.get('/api/health', (req, res) => {
+  const services = buildHealthSnapshot();
+  const status = Object.values(services).every((service) => service.available) ? 'ok' : 'degraded';
+
   res.json({
-    status: 'ok',
-    openai: Boolean(openai),
-    anthropic: Boolean(anthropic),
+    status,
+    services,
+    timestamp: new Date().toISOString(),
   });
 });
 

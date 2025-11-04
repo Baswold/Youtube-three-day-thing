@@ -2,6 +2,7 @@ const HttpError = require('../utils/httpError');
 const config = require('../config');
 const { anthropic } = require('../clients');
 const { buildClaudeContext } = require('./context');
+const withTimeout = require('../utils/withTimeout');
 
 async function claudeRespond(history, { systemPrompt } = {}) {
   if (!anthropic) {
@@ -26,35 +27,69 @@ async function claudeRespond(history, { systemPrompt } = {}) {
     `${roleContext}\n${latestHumanBlock}\n${guestBlock}` +
     '<instruction>Reply as <co-host> to the most recent <human> message. Reference evidence or prior points when helpful.</instruction>';
 
-  const message = await anthropic.messages.create({
-    model: config.models.claude,
-    max_tokens: 400,
-    temperature: 0.7,
-    system: prompt,
-    messages: [
+  try {
+    const message = await withTimeout(
+      (controller) =>
+        anthropic.messages.create({
+          model: config.models.claude,
+          max_tokens: 400,
+          temperature: 0.7,
+          system: prompt,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'text',
+                  text: conversationText,
+                },
+              ],
+            },
+          ],
+          signal: controller.signal,
+        }),
       {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: conversationText,
-          },
-        ],
-      },
-    ],
-  });
+        timeoutMs: config.timeouts.claudeMs,
+        timeoutMessage: 'Claude response timed out',
+        metadata: { vendor: 'anthropic', operation: 'claude.respond' },
+      }
+    );
 
-  const text = message.content
-    .filter((item) => item.type === 'text')
-    .map((item) => item.text)
-    .join('\n')
-    .trim();
+    const text = message.content
+      .filter((item) => item.type === 'text')
+      .map((item) => item.text)
+      .join('\n')
+      .trim();
 
-  if (!text) {
-    throw new HttpError(502, 'Claude reply came back empty');
+    if (!text) {
+      throw new HttpError(502, 'Claude reply came back empty', {
+        vendor: 'anthropic',
+        operation: 'claude.respond',
+      });
+    }
+
+    return text;
+  } catch (error) {
+    if (error instanceof HttpError) {
+      throw error;
+    }
+
+    const details = {
+      vendor: 'anthropic',
+      operation: 'claude.respond',
+      reason: error?.message,
+    };
+
+    if (error?.code) {
+      details.code = error.code;
+    }
+
+    if (error?.response?.status) {
+      details.vendorStatus = error.response.status;
+    }
+
+    throw new HttpError(502, 'Claude response failed', details);
   }
-
-  return text;
 }
 
 module.exports = {
